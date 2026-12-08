@@ -242,7 +242,7 @@ function renderSingle(unit, change) {
   if (!p) {
     img.hidden = true; empty.hidden = false;
     empty.textContent = state.variable === "sfcwpc"
-      ? "No WPC surface analysis was saved within 3 hours of this map time. The page files each bulletin as it appears, so earlier times fill in only going forward."
+      ? "No WPC surface analysis is available within 3 hours of this map time."
       : "This time step is not available for the selected product.";
   } else {
     empty.hidden = true; img.hidden = false;

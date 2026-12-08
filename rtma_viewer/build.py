@@ -16,7 +16,7 @@ from pathlib import Path
 
 import numpy as np
 
-from . import boundaries, fronts, objective, render, symbols
+from . import boundaries, fronts, render, symbols
 from .config import FT_PER_M, INTERVALS, PANEL_VARIABLES, PRODUCTS, SOURCE_VARIABLES, VARIABLES, hours_needed, panel_hours
 from .fields import FieldStore
 from . import kinematics as kin
@@ -61,34 +61,20 @@ def available_hours(fields: dict, var, valid: datetime) -> int:
     return count
 
 
-def surface_overlay(var, product, cycle: datetime, fields: dict, ctx, geom, archive) -> tuple | None:
-    """(callable for render_panel's ``overlay``, short label) drawing fronts and pressure centres for ``var.overlay`` at ``cycle``,
-    or None when there is nothing to draw (no bulletin near that time, missing inputs)."""
+def surface_overlay(var, product, cycle: datetime, archive) -> tuple | None:
+    """(callable for render_panel's ``overlay``, analysis) drawing WPC's fronts and pressure centres for ``cycle``, or None
+    when no bulletin near that time has been saved."""
     to_xy = lambda lon, lat: render.PROJ.transform_points(render.PC, np.asarray(lon, float), np.asarray(lat, float))
-    if var.overlay == "wpc":
-        an = archive.nearest(cycle, max_back=fronts.MAX_BACK) if archive is not None else None
-        if an is None:
-            log.warning("%s %s: no WPC analysis within %d min of %s", product.key, var.key, int(fronts.MAX_GAP.total_seconds() // 60), cycle)
-            return None
-        label = f"WPC analysis valid {an.valid:%H}Z" + ("" if an.valid == cycle else f" - {abs((cycle - an.valid).total_seconds()) / 3600:.0f} h {'before' if an.valid < cycle else 'after'} this map")
-    else:
-        need = ("temp", "dewpoint", "pressure", "mslp", "u10", "v10", "terrain")
-        f = {k: fields.get((cycle, k)) for k in need}
-        if any(v is None for v in f.values()) or geom is None:
-            return None
-        an = objective.analyze(cycle, f["temp"], f["dewpoint"], f["pressure"], f["mslp"], f["u10"], f["v10"], f["terrain"],
-                               ctx.grid.lat, ctx.grid.lon, geom, to_xy, objective.coastal_barrier(ctx.layers.coast, ctx.layers.lakes))
-        label = "Objective (experimental)"
-    t = fields.get((cycle, "temp")); td = fields.get((cycle, "dewpoint")); p = fields.get((cycle, "pressure"))
-    warmer = None
-    if t is not None and td is not None and p is not None:
-        tau = kin.smooth(objective.equivalent_potential_temperature(t, td, p), objective.SIGMA_TAU)
-        warmer = symbols.FieldSampler(ctx.x, ctx.y, tau)
+    an = archive.nearest(cycle, max_back=fronts.MAX_BACK)
+    if an is None:
+        log.warning("%s %s: no WPC analysis for %s", product.key, var.key, cycle)
+        return None
+    label = f"WPC analysis valid {an.valid:%H}Z" + ("" if an.valid == cycle else f" - {abs((cycle - an.valid).total_seconds()) / 3600:.0f} h {'before' if an.valid < cycle else 'after'} this map")
     log.info("%s %s: %d fronts, %d pressure centres (%s)", product.key, var.key, len(an.fronts), len(an.centers), label)
-    return (lambda ax, extent: symbols.draw_analysis(ax, an, to_xy, extent, warmer, label)), an
+    return (lambda ax, extent: symbols.draw_analysis(ax, an, to_xy, extent, label)), an
 
 
-def build_product(product, client, now, out: Path, cache: Path, layers, dpi: int, colors: int, wpc: bool = False) -> dict:
+def build_product(product, client, now, out: Path, cache: Path, layers, dpi: int, colors: int) -> dict:
     t0 = time.time()
     store = FieldStore(product, client, cache)
     cycle = store.latest_cycle(now)
@@ -125,9 +111,7 @@ def build_product(product, client, now, out: Path, cache: Path, layers, dpi: int
                     res = None
             fields[(t, var.key)] = res
     ctx = render.MapContext.build(store.grid, layers)
-    archive = fronts.Archive(cache / "wpc") if any(v.overlay == "wpc" for v in PANEL_VARIABLES.values()) else None
-    if archive is not None and wpc:
-        archive.update()                                  # file the newest WPC bulletin (the server keeps only that one)
+    archive = fronts.Archive(cache / "wpc")
 
     total_png = 0
     terrain_ft = fields.get((cycle, "terrain"))
@@ -152,7 +136,7 @@ def build_product(product, client, now, out: Path, cache: Path, layers, dpi: int
             have = hours.get((cycle - timedelta(hours=h), var.key)) if var.period_hours else None
             ov = None
             if var.overlay:
-                got = surface_overlay(var, product, cycle, fields, ctx, geom, archive)
+                got = surface_overlay(var, product, cycle, archive)
                 if got is None:
                     rec["panels"][var.key][str(h)] = None
                     continue
@@ -219,8 +203,10 @@ def main(argv=None) -> int:
                                "lines": [{"value": lv, "color": col} for lv, col in v.lines]}
                               for v in PANEL_VARIABLES.values()],
                 "products": {}}
+    if not args.demo:
+        fronts.Archive(cache / "wpc").update()            # once per run: both products read the same saved bulletins
     for key in args.products.split(","):
-        manifest["products"][key] = build_product(PRODUCTS[key], client, now, out, cache, layers, args.dpi, args.colors, wpc=not args.demo)
+        manifest["products"][key] = build_product(PRODUCTS[key], client, now, out, cache, layers, args.dpi, args.colors)
 
     (out / "data.json").write_text(json.dumps(manifest, separators=(",", ":")))
     shutil.copy(SITE_DIR / "index.html", out / "index.html")

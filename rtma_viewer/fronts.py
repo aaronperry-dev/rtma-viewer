@@ -12,14 +12,20 @@ The NWS Weather Prediction Center draws the surface analysis by hand every 3 hou
 Lists wrap onto following lines without repeating the keyword, so the text is read as one stream of tokens.  An older bulletin
 (1-degree, 4-5 digit positions) and optional strength words (WK / MDT / STG after a front) are tolerated.
 
-Only the newest bulletin is kept on the NWS server, so ``Archive`` saves each one the first time it is seen; a map for an earlier
-valid time then finds the analysis that was current at that time.
+The source is https://www.wpc.ncep.noaa.gov/discussions/, which keeps one file per analysis hour (``codsus00_hr``,
+``codsus03_hr`` ... ``codsus21_hr``, each overwritten a day later) plus ``codsus_hr``, a copy of the newest.  Every build reads
+all of them, so the past day is there even on a fresh start; ``Archive`` keeps what it has seen for a week, and a map for an
+earlier valid time finds the analysis that was current at that time.
+
+The order of a front's points matters: its triangles / semicircles belong on the LEFT of the direction in which the points run
+(for a stationary front, triangles left and semicircles right).  See symbols.py.
 """
 from __future__ import annotations
 
 import logging
 import re
 import urllib.request
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -27,8 +33,9 @@ from typing import Callable
 
 log = logging.getLogger(__name__)
 
-URLS = ("https://tgftp.nws.noaa.gov/data/raw/as/asus02.kwbc.cod.sus.txt",
-        "https://www.wpc.ncep.noaa.gov/discussions/codsus_hr")
+BASE_URL = "https://www.wpc.ncep.noaa.gov/discussions/"
+# newest copy first: if it differs from the hourly file of the same analysis, the hourly file (read later) wins
+FILES = ("codsus_hr",) + tuple(f"codsus{h:02d}_hr" for h in range(0, 24, 3))
 MAX_BACK = timedelta(hours=3)             # the bulletin appears about 1.5 h after its valid time: for the newest maps, fall back to the last one
 MAX_GAP = timedelta(minutes=90)          # an analysis this close to the map's valid time (the 3-hourly cadence's half) is "current"
 KEEP = timedelta(days=7)
@@ -53,7 +60,7 @@ class Front:
 @dataclass(frozen=True)
 class Analysis:
     valid: datetime
-    source: str                   # "WPC" or "RTMA"
+    source: str                   # "WPC"
     centers: tuple
     fronts: tuple
 
@@ -137,18 +144,22 @@ def parse(text: str) -> Analysis:
     return Analysis(valid, "WPC", tuple(centers), tuple(fronts))
 
 
-def fetch_text(timeout: float = 20.0) -> str | None:
-    """Latest bulletin text from the NWS servers (first URL that answers), or None."""
-    for url in URLS:
-        try:
-            req = urllib.request.Request(url, headers={"User-Agent": "rtma-viewer (github pages)"})
-            with urllib.request.urlopen(req, timeout=timeout) as r:
-                text = r.read().decode("latin1")
-            if "VALID" in text:
-                return text
-        except Exception as exc:                                             # network trouble: fronts are optional
-            log.warning("WPC bulletin %s: %s", url, exc)
-    return None
+def _fetch_one(url: str, timeout: float) -> str | None:
+    try:
+        req = urllib.request.Request(url, headers={"User-Agent": "rtma-viewer (github pages)"})
+        with urllib.request.urlopen(req, timeout=timeout) as r:
+            text = r.read().decode("latin1")
+        return text if "VALID" in text else None
+    except Exception as exc:                                                 # network trouble: fronts are optional
+        log.warning("WPC bulletin %s: %s", url, exc)
+        return None
+
+
+def fetch_texts(timeout: float = 20.0) -> list[str]:
+    """The text of every bulletin in WPC's directory that answers, in ``FILES`` order."""
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        texts = pool.map(lambda name: _fetch_one(BASE_URL + name, timeout), FILES)
+        return [t for t in texts if t]
 
 
 class Archive:
@@ -157,26 +168,33 @@ class Archive:
     def __init__(self, directory: Path):
         self.dir = Path(directory)
 
-    def update(self, fetch: Callable[[], str | None] = fetch_text) -> Analysis | None:
-        text = fetch()
-        if not text:
+    def update(self, fetch: Callable[[], list[str]] = fetch_texts) -> Analysis | None:
+        """Save every bulletin ``fetch`` returns (a re-issued one replaces the saved copy); the newest analysis, or None."""
+        newest, saved = None, set()
+        for text in fetch():
+            try:
+                an = parse(text)
+            except ValueError as exc:
+                log.warning("WPC bulletin not understood: %s", exc)
+                continue
+            if not (an.fronts or an.centers):                                # a cut-off file must not replace a good one
+                continue
+            self.dir.mkdir(parents=True, exist_ok=True)
+            (self.dir / f"{an.valid:%Y%m%d%H}.txt").write_text(text)
+            saved.add(an.valid)
+            if newest is None or an.valid > newest.valid:
+                newest = an
+        if newest is None:
+            log.warning("no WPC bulletin could be read")
             return None
-        try:
-            an = parse(text)
-        except ValueError as exc:
-            log.warning("WPC bulletin not understood: %s", exc)
-            return None
-        self.dir.mkdir(parents=True, exist_ok=True)
-        path = self.dir / f"{an.valid:%Y%m%d%H}.txt"
-        if not path.exists():
-            path.write_text(text)
+        log.info("WPC bulletins: %d analyses, newest valid %s", len(saved), f"{newest.valid:%Y-%m-%d %HZ}")
         for old in self.dir.glob("??????????.txt"):                          # keep a week
             try:
-                if datetime.strptime(old.stem, "%Y%m%d%H").replace(tzinfo=timezone.utc) < an.valid - KEEP:
+                if datetime.strptime(old.stem, "%Y%m%d%H").replace(tzinfo=timezone.utc) < newest.valid - KEEP:
                     old.unlink()
             except ValueError:
                 pass
-        return an
+        return newest
 
     def nearest(self, valid: datetime, max_gap: timedelta = MAX_GAP, max_back: timedelta = timedelta(0)) -> Analysis | None:
         """The stored analysis closest to ``valid`` (within ``max_gap``), or failing that the newest one valid up to ``max_back``

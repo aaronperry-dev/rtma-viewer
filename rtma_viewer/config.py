@@ -131,7 +131,7 @@ class Variable:
                                        # build records how many hours of ``period_hours`` were really available
     period_hours: int = 0              # length of the accumulation period (precipitation totals), for the "N of M h available" note
     show_period: bool = True           # header says "(past N h)" for series products (off when the title already names the period)
-    overlay: str = ""                  # "wpc" or "objective": draw fronts, troughs and H / L symbols over the map (see fronts.py / objective.py)
+    overlay: str = ""                  # "wpc": draw WPC's fronts, troughs and H / L symbols over the map (see fronts.py)
 
 
 _PCP_NOTE = ("Liquid-equivalent precipitation analysed on the 2.5 km grid. RTMA uses the radar-only MRMS estimate (about 15 min after "
@@ -413,27 +413,14 @@ VARIABLES: dict[str, Variable] = {
     "sfcwpc": Variable("sfcwpc", "Fronts (WPC)", "WPC Surface Analysis over MSLP", "mb", "", "", requires=("mslp",),
                        derive=lambda m: m, group=G_FRONT, changes=False, isobar_step=2.0, label_max_terrain_m=1000.0,
                        labeler=lambda v: "", overlay="wpc",
-                       note="The National Weather Service Weather Prediction Center's hand analysis of fronts, troughs and pressure "
-                            "centres (its coded surface bulletin, issued every 3 hours), drawn over RTMA / URMA sea-level pressure. "
-                            "The positions are WPC's, only joined smoothly. The bulletin gives each front as a line without a direction "
-                            "of motion, so the triangles and semicircles are put on the side the front is moving toward, found from "
-                            "the analysed equivalent potential temperature either side of the line. Troughs (dashed) also cover "
-                            "outflow boundaries, squall lines and dry lines. Positions are given to 0.1 degree and the analysis is "
-                            "valid only at the 3-hourly synoptic times, and WPC publishes it about 90 minutes late. The map uses the "
-                            "analysis nearest the map time, or failing that the latest one up to 3 hours earlier (the label says which). "
-                            "Only the newest bulletin is kept online, so the page saves each one when it first sees it and earlier times "
-                            "fill in only going forward."),
-    "sfcobj": Variable("sfcobj", "Fronts (objective)", "Experimental Objective Fronts and Pressure Centers over MSLP", "mb", "", "",
-                       requires=("mslp", "temp", "dewpoint", "pressure", "u10", "v10", "terrain"),
-                       derive=lambda m, *rest: m, group=G_FRONT, changes=False, isobar_step=2.0, label_max_terrain_m=1000.0,
-                       labeler=lambda v: "", overlay="objective",
-                       note="EXPERIMENTAL, machine-drawn from this analysis alone - not equivalent to WPC's analysis and no substitute "
-                            "for it. Fronts are placed where the smoothed surface equivalent potential temperature changes fastest "
-                            "(a thermal front parameter), kept where that change exceeds 10 K per 100 km over at least 300 km and "
-                            "away from high terrain and from coasts and the Great Lakes (where land-water contrast, not an air mass, drives it), and typed by the wind across the line: blowing toward the warm side is a cold "
-                            "front, toward the cold side a warm front, and nearly parallel is stationary. Occluded fronts, troughs "
-                            "and dry lines are not identified, strong coast or lake contrasts can show as fronts, and a front may "
-                            "break into pieces. H and L mark closed highs and lows of the smoothed sea-level pressure."),
+                       note="The National Weather Service Weather Prediction Center's hand analysis of fronts, troughs, highs and lows "
+                            "(its coded surface bulletin from wpc.ncep.noaa.gov/discussions, issued every 3 hours), drawn over "
+                            "RTMA / URMA sea-level pressure. The positions and the side the triangles and semicircles point to are "
+                            "WPC's; the points are only joined smoothly. Troughs (dashed) also cover outflow boundaries, squall lines "
+                            "and dry lines. The H and L pressures are WPC's and may differ a little from the isobars underneath. "
+                            "The analysis is valid only at the 3-hourly synoptic times and appears roughly 1 to 2 hours later, so the "
+                            "map uses the analysis nearest the map time, or failing that the latest one up to 3 hours earlier (the "
+                            "label says which)."),
     # ------------------------------------------------------------------ sky & visibility
     "vis": Variable("vis", "Visibility", "Surface Visibility", "mi", "VIS", "surface", _m_to_mi, group=G_SKY,
                     changes=False, decimals=1,
