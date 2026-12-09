@@ -158,15 +158,46 @@ def qpe_hour_mm(end: datetime) -> np.ndarray:
     return np.round(2.5 * np.exp(-s ** 2) * (1 + 0.5 * np.sin(lat * 3.0)), 1)
 
 
-def latlon_message(values: np.ndarray, end: datetime) -> bytes:
-    """One regular lat-lon GRIB2 message on the demo QPE grid; NaN values are written as a bitmap."""
+RAP_LAT = np.arange(60.0, 29.9, -0.5)            # the demo's stand-in for the RAP grid: the surface chart's area
+RAP_LON = np.arange(-102.0, -41.9, 0.5)
+
+
+def mslp_pa(valid: datetime) -> np.ndarray:
+    lon, lat = np.meshgrid(RAP_LON, RAP_LAT)
+    shift = ((valid - EPOCH).total_seconds() / 3600) % 48 * 0.2
+    low = 22e2 * np.exp(-(((lon + 82 - shift) / 7) ** 2 + ((lat - 47) / 5) ** 2))
+    return 101800.0 - low - (lat - 40) * 40
+
+
+def demo_bulletin(valid: datetime) -> str:
+    return (f"CODSUS\n{valid:%b %d %Y}".upper() + f"\nVALID {valid:%m%d%H}Z\nHIGHS 1030 5300800 1025 3900790\nLOWS 998 4650830\n"
+            "STNRY 5500900 5000860 4700830 4600780 4550750\nCOLD 4650830 4300850 4000880\nTROF 5400620 5000660 4700690\n$$\n")
+
+
+def demo_metars(valid: datetime) -> str:
+    """A NOAA-style cycle file with one report per chart station at ``valid``."""
+    from .chart import stations
+    out = []
+    for i, (icao, lat, lon) in enumerate(stations()):
+        t = int(round(30 - (lat - 38) * 1.5))
+        temp = f"{'M' if t < 0 else ''}{abs(t):02d}/{'M' if t < 4 else ''}{abs(t - 4):02d}"
+        sky = ("CLR", "FEW040", "SCT040", "BKN025", "OVC008")[i % 5]
+        wind = "00000KT" if i % 11 == 0 else f"{(i * 37) % 36 * 10:03d}{5 + i % 30:02d}{'G35' if i % 30 > 22 else ''}KT"
+        wx = " -SN" if i % 5 == 4 else ""
+        out.append(f"{valid:%Y/%m/%d %H:%M}\n{icao} {valid:%d%H%M}Z AUTO {wind} {'2SM' if wx else '10SM'}{wx} {sky} {temp} A{2980 + i % 40}")
+    return "\n\n".join(out) + "\n"
+
+
+def latlon_message(values: np.ndarray, end: datetime, lats: np.ndarray = QPE_LAT, lons: np.ndarray = QPE_LON,
+                   bits: int = 16) -> bytes:
+    """One regular lat-lon GRIB2 message (by default on the demo QPE grid); NaN values are written as a bitmap."""
     import eccodes as ec
     g = ec.codes_grib_new_from_samples("regular_ll_sfc_grib2")
     ny, nx = values.shape
-    keys = dict(Ni=nx, Nj=ny, latitudeOfFirstGridPointInDegrees=float(QPE_LAT[0]), latitudeOfLastGridPointInDegrees=float(QPE_LAT[-1]),
-                longitudeOfFirstGridPointInDegrees=float(QPE_LON[0]) % 360, longitudeOfLastGridPointInDegrees=float(QPE_LON[-1]) % 360,
-                iDirectionIncrementInDegrees=0.05, jDirectionIncrementInDegrees=0.05, jScansPositively=0,
-                dataDate=int(f"{end:%Y%m%d}"), dataTime=end.hour * 100, bitsPerValue=16)
+    keys = dict(Ni=nx, Nj=ny, latitudeOfFirstGridPointInDegrees=float(lats[0]), latitudeOfLastGridPointInDegrees=float(lats[-1]),
+                longitudeOfFirstGridPointInDegrees=float(lons[0]) % 360, longitudeOfLastGridPointInDegrees=float(lons[-1]) % 360,
+                iDirectionIncrementInDegrees=round(float(lons[1] - lons[0]), 4), jDirectionIncrementInDegrees=round(float(lats[0] - lats[1]), 4), jScansPositively=0,
+                dataDate=int(f"{end:%Y%m%d}"), dataTime=end.hour * 100, bitsPerValue=bits)
     for k, v in keys.items():
         ec.codes_set(g, k, v)
     flat = values.ravel().astype(np.float64)
@@ -213,8 +244,29 @@ class FakeS3:
             return None
         return int(m["acc"]), end
 
+    def wpc_texts(self) -> list[str]:
+        """The last eight 3-hourly bulletins, published 1.5 h after their time."""
+        newest = (self.now - timedelta(minutes=90)).replace(minute=0, second=0, microsecond=0)
+        newest -= timedelta(hours=newest.hour % 3)
+        return [demo_bulletin(newest - timedelta(hours=3 * k)) for k in range(8)]
+
+    def _rap(self, key: str):
+        m = re.match(r"^rap\.(\d{8})/rap\.t(\d{2})z\.awip32f00\.grib2(\.idx)?$", key)
+        if not m:
+            raise KeyError(key)
+        valid = datetime.strptime(m[1] + m[2], "%Y%m%d%H").replace(tzinfo=timezone.utc)
+        if valid > self.now or ("rap", int((self.now - valid).total_seconds() // 3600)) in self.missing:
+            raise KeyError(key)
+        if m[3]:
+            return f"1:0:d={valid:%Y%m%d%H}:MSLMA:mean sea level:anl:\n".encode()
+        return latlon_message(mslp_pa(valid), valid, RAP_LAT, RAP_LON)
+
     def fetch_url(self, url: str) -> bytes | None:
-        """Stage IV: 1 h files every hour and 6 h files at 00 / 06 / 12 / 18Z, two hours behind."""
+        """Stage IV: 1 h files every hour and 6 h files at 00 / 06 / 12 / 18Z, two hours behind.  Also the METAR cycle files."""
+        if c := re.search(r"/metar/cycles/(\d{2})Z\.TXT$", url):
+            valid = self.now.replace(hour=int(c[1]), minute=0, second=0, microsecond=0)
+            valid -= timedelta(days=1) if valid > self.now else timedelta(0)
+            return demo_metars(valid).encode()
         m = self._ST4_URL.search(url)
         if not m:
             return None
@@ -257,6 +309,8 @@ class FakeS3:
         return {"Contents": [{"Key": Prefix + ".grb2_wexp"}, {"Key": Prefix + ".grb2_wexp.idx"}]}
 
     def get_object(self, Bucket, Key, Range=None, **_):
+        if Bucket == "noaa-rap-pds":
+            return {"Body": io.BytesIO(self._rap(Key))}
         if Bucket == "noaa-mrms-pds":
             got = self._mrms(Key)
             if got is None:

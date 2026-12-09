@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>New England RTMA / URMA and precipitation viewer</title>
+<title>New England RTMA / URMA, precipitation and surface chart viewer</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%27http://www.w3.org/2000/svg%27 viewBox=%270 0 32 32%27%3E%3Crect width=%2732%27 height=%2732%27 rx=%277%27 fill=%27%231f6feb%27/%3E%3Cpath d=%27M7 21l5-6 4 3 6-9 3 5%27 fill=%27none%27 stroke=%27white%27 stroke-width=%272.6%27 stroke-linecap=%27round%27 stroke-linejoin=%27round%27/%3E%3C/svg%3E">
 <meta name="description" content="Hourly RTMA and URMA surface analyses for New England: temperature, wet bulb, humidity, wind, MSLP, visibility and flight category, 24-hour highs, lows and freeze-thaw, wind chill and frostbite, and surface advection, convergence and frontogenesis, with 1/3/6/12/24-hour changes, plus MRMS Pass 2 and Stage IV precipitation totals from 1 to 72 hours.">
 <style>
@@ -36,6 +36,7 @@
   .side { position: sticky; top: 12px; max-height: calc(100vh - 24px); overflow-y: auto; display: flex; flex-direction: column; gap: 14px;
           padding: 12px; background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); }
   .side #seg-product { display: grid; grid-template-columns: 1fr 1fr; }
+  .side #seg-product button:last-child:nth-child(odd) { grid-column: 1 / -1; }
   .toolbar { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 10px 20px; margin-bottom: 12px; }
   .download { margin-left: auto; padding: 7px 14px; border-radius: 8px; border: 1px solid var(--line); background: var(--surface);
               color: var(--ink); font-size: 14px; font-weight: 600; text-decoration: none; white-space: nowrap; }
@@ -126,7 +127,7 @@
   <header>
     <div>
       <h1>New England surface analysis</h1>
-      <p class="sub">NOAA RTMA &amp; URMA surface analyses · MRMS Pass 2 &amp; Stage IV precipitation totals</p>
+      <p class="sub">NOAA RTMA &amp; URMA surface analyses · MRMS Pass 2 &amp; Stage IV precipitation totals · WPC surface chart</p>
     </div>
     <div class="status" id="status" aria-live="polite">Loading…</div>
   </header>
@@ -170,8 +171,10 @@
     Data: NOAA/NWS RTMA &amp; URMA from the <a href="https://registry.opendata.aws/noaa-rtma/">NOAA Open Data (AWS S3)</a> buckets.
     Precipitation totals: <a href="https://registry.opendata.aws/noaa-mrms-pds/">MRMS</a> (AWS) and
     <a href="https://nomads.ncep.noaa.gov/pub/data/nccf/com/pcpanl/prod/">NCEP Stage IV</a> (NOMADS).
+    Surface chart: <a href="https://www.wpc.ncep.noaa.gov/discussions/">WPC</a> analysis,
+    <a href="https://registry.opendata.aws/noaa-rap/">RAP</a> pressure and <a href="https://tgftp.nws.noaa.gov/data/observations/metar/">NWS METARs</a>.
     Statistics cover grid cells inside CT, MA, ME, NH, RI and VT. Maps are redrawn hourly; change = current minus the earlier analysis.
-    Use ← / → to step through time steps or accumulation periods. <span id="demo-note"></span>
+    Use ← / → to step through time steps, accumulation periods or chart times. <span id="demo-note"></span>
   </footer>
 </div>
 
@@ -192,9 +195,10 @@ const prod = () => data.products[state.product];
 const varsOf = p => data.products[p]?.variables || data.variables;
 const vars = () => varsOf(state.product);
 const isQpe = () => prod().kind === "qpe";
+const isChart = () => prod().kind === "chart";
 const varMeta = k => vars().find(v => v.key === k);
-const lastVar = { surface: "temp", qpe: "qpe24" };          // remembered when switching between the two families
-const family = p => data.products[p]?.kind === "qpe" ? "qpe" : "surface";
+const lastVar = { surface: "temp", qpe: "qpe24", chart: "t0" };   // remembered when switching between the families
+const family = p => data.products[p]?.kind || "surface";
 const panel = (p = state.product, v = state.variable, h = state.interval) => data.products[p]?.panels?.[v]?.[String(h)];
 const src = p => `${p.file}?v=${data.version}`;
 
@@ -293,8 +297,8 @@ function render() {
       state.product, v => set({ product: v }));
   menu($("#menu"), vars(), state.variable, v => set({ variable: v }));
   varSelect($("#sel-var"), vars(), state.variable, v => set({ variable: v }));
-  $("#var-title").textContent = isQpe() ? "Accumulation" : "Variable";
-  $("#grp-int").hidden = isQpe();                           // totals have no change maps
+  $("#var-title").textContent = isQpe() ? "Accumulation" : isChart() ? "Chart" : "Variable";
+  $("#grp-int").hidden = isQpe() || isChart();             // totals and charts have no change maps
   seg($("#seg-int"), data.intervals.map(h => ({ value: h, label: intLabel(h), disabled: !panel(state.product, state.variable, h) })),
       state.interval, v => set({ interval: v }));
   seg($("#seg-view"), [{ value: "map", label: "Map" }, { value: "compare", label: "Compare all" }], state.view, v => set({ view: v }));
@@ -312,13 +316,15 @@ function renderSingle(unit, change) {
     img.hidden = true; empty.hidden = false;
     empty.textContent = state.variable === "sfcwpc"
       ? "No WPC surface analysis is available within 3 hours of this map time."
-      : isQpe() ? "This total is not available right now." : "This time step is not available for the selected product.";
+      : isQpe() ? "This total is not available right now." : isChart() ? "This chart is not available right now."
+      : "This time step is not available for the selected product.";
   } else {
     empty.hidden = true; img.hidden = false;
     img.classList.add("loading");
     img.onload = img.onerror = () => img.classList.remove("loading");
     img.src = src(p);
-    img.alt = `${varMeta(state.variable).long_name}, ${isQpe() ? "total" : change ? state.interval + "-hour change" : "current"}, ${prod().label}`;
+    img.alt = isChart() ? `Surface chart valid ${varMeta(state.variable).label}`
+      : `${varMeta(state.variable).long_name}, ${isQpe() ? "total" : change ? state.interval + "-hour change" : "current"}, ${prod().label}`;
   }
 
   // summary tiles
@@ -334,6 +340,9 @@ function renderSingle(unit, change) {
     : vm.circular ? tile("Mean direction", p.mean) : tile(lo, p.min) + tile("Average", p.mean) + tile(hi, p.max);
   $("#steps").hidden = cats.length > 0;                     // class fields have no low / mean / high table
   $("#sum-title").textContent = cats.length ? `Share of New England land area · ${vm.label}` : $("#sum-title").textContent;
+
+  $("#tiles").hidden = $("#sum-title").hidden = isChart();   // a chart has a key, not statistics
+  if (isChart()) $("#steps").hidden = true;
 
   // table view
   $("#steps-title").textContent = isQpe() ? "All periods" : "All time steps";
@@ -377,6 +386,8 @@ function renderSingle(unit, change) {
 
 // what the table, the compare view and the arrow keys move through
 function steps() {
+  if (isChart()) return [...vars()].reverse().map(v => ({ label: v.label, caption: v.label, panel: panel(state.product, v.key, 0),
+                                        current: v.key === state.variable, patch: { variable: v.key }, signed: false }));
   if (isQpe()) return vars().map(v => ({ label: v.label, caption: `${v.label} total`, panel: panel(state.product, v.key, 0),
                                         current: v.key === state.variable, patch: { variable: v.key }, signed: false }));
   const vm = varMeta(state.variable);
@@ -405,9 +416,9 @@ function downloadLink() {
   const a = $("#download"), p = panel();
   a.hidden = state.view !== "map" || !p;
   if (a.hidden) return;
-  const t = prod().cycle.slice(0, 13).replace(/[-:]/g, "").replace("T", "_") + "Z";
+  const t = (isChart() ? p.ref : prod().cycle).slice(0, 13).replace(/[-:]/g, "").replace("T", "_") + "Z";
   a.href = src(p);
-  a.download = `${state.product}_${state.variable}${state.interval ? "_" + state.interval + "h-change" : ""}_${t}.png`;
+  a.download = isChart() ? `surface_chart_${t}.png` : `${state.product}_${state.variable}${state.interval ? "_" + state.interval + "h-change" : ""}_${t}.png`;
 }
 
 let preloaded = new Set();

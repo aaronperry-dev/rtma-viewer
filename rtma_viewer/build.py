@@ -16,7 +16,7 @@ from pathlib import Path
 
 import numpy as np
 
-from . import boundaries, fronts, qpe, render, symbols
+from . import boundaries, chart, fronts, qpe, render, symbols
 from .config import FT_PER_M, INTERVALS, PANEL_VARIABLES, PRODUCTS, SOURCE_VARIABLES, VARIABLES, hours_needed, panel_hours
 from .fields import FieldStore
 from . import kinematics as kin
@@ -209,6 +209,41 @@ def build_qpe(product: qpe.QpeProduct, client, fetch, now, out: Path, cache: Pat
     return rec
 
 
+def build_chart(client, fetch, now, out: Path, cache: Path, dpi: int, colors: int) -> dict:
+    """The surface chart (WPC fronts, isobars, station plots) for each of the last few analysis times."""
+    t0 = time.time()
+    rec = chart_record()
+    archive = fronts.Archive(cache / "wpc")
+    if hasattr(client, "wpc_texts"):                      # offline demo / tests: synthetic bulletins
+        archive.update(client.wpc_texts)
+    newest = archive.nearest(now, max_gap=timedelta(0), max_back=timedelta(hours=12))
+    if newest is None:
+        log.error("sfc: no WPC analysis in the last 12 h")
+        return rec
+    analyses = chart.analysis_times(archive, newest.valid)
+    rec["variables"] = chart.variable_entries(analyses)
+    total = 0
+    for an in analyses:
+        key = chart.key_for(analyses[0], an)
+        obs = chart.observations(an.valid, fetch)
+        pressure = chart.pressure_analysis(client, an.valid)
+        rel = f"img/sfc_{key}_0h.png"
+        size, plotted = chart.render_chart(an, obs, pressure, out / rel, dpi, colors)
+        total += size
+        rec["panels"][key] = {"0": {"file": rel, "thumb": thumb_rel(rel), "ref": iso(an.valid), "plotted": plotted}}
+        log.info("sfc %s: %d fronts, %d centres, %d stations%s", f"{an.valid:%HZ}", len(an.fronts), len(an.centers), plotted,
+                 "" if pressure is not None else ", no isobars")
+    rec.update(status="ok", cycle=iso(newest.valid), lag_minutes=int((now - newest.valid).total_seconds() // 60),
+               bytes={"png": total})
+    log.info("sfc: %d charts, %.2f MB of PNG; %.0fs", len(analyses), total / 1e6, time.time() - t0)
+    return rec
+
+
+def chart_record() -> dict:
+    return {"label": chart.LABEL, "long_name": chart.LONG_NAME, "blurb": chart.BLURB, "kind": "chart", "variables": [],
+            "status": "unavailable", "cycle": None, "panels": {}}
+
+
 def thumb_rel(rel: str) -> str:
     return render.thumb_path(Path(rel)).as_posix()
 
@@ -225,7 +260,7 @@ def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--out", default="public")
     ap.add_argument("--cache", default=".cache/fields", help="small float16 field cache (never committed)")
-    ap.add_argument("--products", default="rtma,urma,mrms,st4")
+    ap.add_argument("--products", default="rtma,urma,mrms,st4,sfc")
     ap.add_argument("--demo", action="store_true", help="offline synthetic data via a fake S3")
     ap.add_argument("--now", help="override 'now' (ISO UTC), mostly for demos/tests")
     ap.add_argument("--dpi", type=int, default=render.EXPORT_DPI, help="resolution of the map PNGs")
@@ -259,6 +294,14 @@ def main(argv=None) -> int:
     if not args.demo:
         fronts.Archive(cache / "wpc").update()            # once per run: both products read the same saved bulletins
     for key in args.products.split(","):
+        if key == "sfc":
+            try:                                          # the chart's feeds being down must not stop the rest of the site
+                text_fetch = fetch if args.demo else chart.fetch_text
+                manifest["products"][key] = build_chart(client, text_fetch, now, out, cache, args.dpi, args.colors)
+            except Exception:
+                log.exception("sfc failed")
+                manifest["products"][key] = chart_record()
+            continue
         if key not in qpe.QPE_PRODUCTS:
             manifest["products"][key] = build_product(PRODUCTS[key], client, now, out, cache, layers, args.dpi, args.colors)
             continue

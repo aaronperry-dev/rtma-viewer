@@ -30,6 +30,7 @@ rtma_viewer/
   kinematics.py  grid geometry + advection, convergence, vorticity, frontogenesis, terrain lift, pressure gradient
   stations.py    New England METAR stations (data/stations.csv) + label de-cluttering
   boundaries.py  Natural Earth 1:10m states/counties/coast/lakes, clipped + pre-projected once
+  chart.py       surface chart (fronts, isobars, station plots); metar.py decodes the observations
   render.py      cartopy/matplotlib map panels -> palette-quantised 300 dpi PNGs (plus small thumbnails)
   build.py       orchestrator: writes public/{index.html,data.json,img/*.png}
   testing.py     fake S3 serving real GRIB2 + .idx + Range (for --demo and tests)
@@ -55,6 +56,26 @@ Code: `rtma_viewer/qpe.py`. Both are drawn on their own grids (no resampling). S
 On these maps gray means no data (white means no precipitation).
 A Stage IV file that analyses less than 95 % of New England's land is ignored. If either feed is down, the rest of the site
 still builds. Build a subset with `--products rtma,urma` (the default is `rtma,urma,mrms,st4`).
+
+## Surface chart
+
+A "Surface Chart" product over the Great Lakes, the Northeast and eastern Canada, one chart for each of the last seven 3-hourly
+WPC analyses (18 hours). Everything on a chart is valid at the same hour.
+
+| Layer | Source |
+|---|---|
+| Fronts, troughs, H / L | WPC high-resolution coded surface bulletin (`codsus*_hr`) |
+| Isobars every 4 mb | RAP analysis `MSLMA`, 32 km North American grid (`s3://noaa-rap-pds`) |
+| Station plots | raw METARs, `https://tgftp.nws.noaa.gov/data/observations/metar/cycles/HHZ.TXT` |
+
+Station model: temperature / dew point (°F) top and bottom left, visibility (mi) and weather between; altimeter (inHg, last
+three digits) top right, ceiling (hundreds of feet) below it; wind barb (kt) and gust. The circle shows sky cover and its color
+the flight category (green VFR, blue MVFR, red IFR, magenta LIFR).
+
+Stations are listed in `rtma_viewer/data/chart_stations.csv` (coordinates from NOAA's `nsd_cccc.txt`). **Order is priority**:
+where two plots would collide, or one would sit on an H / L, only the higher one is drawn, so move a station up to favor it.
+Code: `chart.py` (drawing), `metar.py` (decoding). If observations or pressure are unavailable the chart is still drawn and
+says what is missing.
 
 ## Publish it (one-time)
 
