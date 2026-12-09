@@ -30,7 +30,7 @@ rtma_viewer/
   kinematics.py  grid geometry + advection, convergence, vorticity, frontogenesis, terrain lift, pressure gradient
   stations.py    New England METAR stations (data/stations.csv) + label de-cluttering
   boundaries.py  Natural Earth 1:10m states/counties/coast/lakes, clipped + pre-projected once
-  render.py      cartopy/matplotlib map panels -> palette-quantised, oxipng-recompressed PNGs
+  render.py      cartopy/matplotlib map panels -> palette-quantised 300 dpi PNGs (plus small thumbnails)
   build.py       orchestrator: writes public/{index.html,data.json,img/*.png}
   testing.py     fake S3 serving real GRIB2 + .idx + Range (for --demo and tests)
 site/index.html  dashboard (product / variable / time-step controls, compare grid, table view)
@@ -105,12 +105,18 @@ field caches and deletes the rest.
   6 h (RTMA) / 12 h (URMA) for the newest published cycle, so the page always shows the latest
   available analysis and states its valid time and lag.
 
-## PNG size
+## Map resolution and PNG size
 
-Maps are drawn at 1200x903, then converted to an indexed palette made of the **exact** color-bin
-colors plus a median-cut palette for text/line anti-aliasing (no dithering), then recompressed
-losslessly with `oxipng` when available. Expect roughly 120-180 KB per map.
-(`--colors` and `--dpi` trade size for fidelity.)
+Maps are **300 dpi**: 3600x2711 px (12 x 9.04 in), with the resolution recorded in the file. The page shows that file scaled
+down, so "Download PNG", right-click "Save image" and long-press on a phone all give the full-resolution map. Each map is an
+indexed PNG whose palette is the **exact** color-bin colors plus a median-cut palette for text/line anti-aliasing (no
+dithering). Expect roughly 0.5-0.6 MB per map, about 140 MB for the whole site. "Compare all" uses 900 px copies in
+`img/thumb/`. (`--dpi` and `--colors` trade size for fidelity.)
+
+## Page layout
+
+Product and variable menu on the left (one drop-down per category; a single grouped drop-down on phones), time step and view
+above the map, statistics on the right (under the map on narrower screens).
 
 ## Map style
 

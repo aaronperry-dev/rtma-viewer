@@ -148,7 +148,7 @@ def build_product(product, client, now, out: Path, cache: Path, layers, dpi: int
             size = render.render_panel(ctx, data, style, texts=texts, signed=signed, out=out / rel,
                                        dpi=dpi, colors=colors, var=var, skip_labels=skip, overlay=ov)
             total_png += size
-            rec["panels"][var.key][str(h)] = {"file": rel, "ref": iso(ref_t) if h else None, **stats,
+            rec["panels"][var.key][str(h)] = {"file": rel, "thumb": thumb_rel(rel), "ref": iso(ref_t) if h else None, **stats,
                                               "stations": render.station_values(ctx, data, skip, max(1, var.stat_decimals))}
             if have is not None:                          # incomplete totals say so, on the map and on the page
                 rec["panels"][var.key][str(h)].update(hours=have, period=var.period_hours)
@@ -197,7 +197,7 @@ def build_qpe(product: qpe.QpeProduct, client, fetch, now, out: Path, cache: Pat
         style, signed = render.style_and_flags(var, 0)
         total_png += render.render_panel(ctx, data, style, texts=texts, signed=signed, out=out / rel, dpi=dpi,
                                          colors=colors, var=var)
-        rec["panels"][var.key] = {"0": {"file": rel, "ref": iso(start), "hours": have, "period": var.period_hours, **stats,
+        rec["panels"][var.key] = {"0": {"file": rel, "thumb": thumb_rel(rel), "ref": iso(start), "hours": have, "period": var.period_hours, **stats,
                                         "stations": render.station_values(ctx, data, decimals=var.stat_decimals)}}
         if have < var.period_hours:
             log.warning("%s %s: only %d of %d hours available", product.key, var.key, have, var.period_hours)
@@ -207,6 +207,10 @@ def build_qpe(product: qpe.QpeProduct, client, fetch, now, out: Path, cache: Pat
     log.info("%s: %.2f MB of PNG; downloaded %.2f MB; %.0fs", product.key, total_png / 1e6, got.bytes_downloaded / 1e6,
              time.time() - t0)
     return rec
+
+
+def thumb_rel(rel: str) -> str:
+    return render.thumb_path(Path(rel)).as_posix()
 
 
 def variable_entry(v) -> dict:
@@ -224,7 +228,7 @@ def main(argv=None) -> int:
     ap.add_argument("--products", default="rtma,urma,mrms,st4")
     ap.add_argument("--demo", action="store_true", help="offline synthetic data via a fake S3")
     ap.add_argument("--now", help="override 'now' (ISO UTC), mostly for demos/tests")
-    ap.add_argument("--dpi", type=int, default=100)
+    ap.add_argument("--dpi", type=int, default=render.EXPORT_DPI, help="resolution of the map PNGs")
     ap.add_argument("--colors", type=int, default=256, help="PNG palette size (exact colour bins + anti-aliasing colours)")
     ap.add_argument("-v", "--verbose", action="store_true")
     args = ap.parse_args(argv)

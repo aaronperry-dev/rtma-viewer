@@ -22,7 +22,7 @@
   * { box-sizing: border-box; }
   body { margin: 0; background: var(--bg); color: var(--ink);
          font: 15px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif; }
-  .wrap { max-width: 1180px; margin: 0 auto; padding: 20px 20px 40px; }
+  .wrap { max-width: 1640px; margin: 0 auto; padding: 20px 20px 40px; }
 
   header { display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: 8px 24px; margin-bottom: 16px; }
   h1 { font-size: 22px; line-height: 1.2; margin: 0; letter-spacing: -0.01em; }
@@ -32,8 +32,14 @@
   .chip { display: inline-block; padding: 1px 8px; border-radius: 999px; background: var(--warn-bg); color: var(--warn-ink);
           font-size: 12px; font-weight: 600; margin-left: 6px; }
 
-  .controls { display: flex; flex-wrap: wrap; gap: 12px 22px; padding: 12px 14px; background: var(--surface);
-              border: 1px solid var(--line); border-radius: var(--radius); margin-bottom: 16px; }
+  .layout { display: grid; grid-template-columns: 232px minmax(0, 1fr); gap: 16px; align-items: start; }
+  .side { position: sticky; top: 12px; max-height: calc(100vh - 24px); overflow-y: auto; display: flex; flex-direction: column; gap: 14px;
+          padding: 12px; background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); }
+  .side #seg-product { display: grid; grid-template-columns: 1fr 1fr; }
+  .toolbar { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 10px 20px; margin-bottom: 12px; }
+  .download { margin-left: auto; padding: 7px 14px; border-radius: 8px; border: 1px solid var(--line); background: var(--surface);
+              color: var(--ink); font-size: 14px; font-weight: 600; text-decoration: none; white-space: nowrap; }
+  .download:hover { background: var(--soft); }
   .group { display: flex; flex-direction: column; gap: 5px; }
   .group > span { font-size: 11px; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); font-weight: 600; }
   .seg { display: inline-flex; flex-wrap: wrap; max-width: 100%; background: var(--soft); border-radius: 8px; padding: 2px; gap: 2px; }
@@ -42,19 +48,30 @@
   .seg button:hover:not([aria-pressed="true"]):not(:disabled) { background: color-mix(in srgb, var(--ink) 8%, transparent); }
   .seg button[aria-pressed="true"] { background: var(--accent); color: var(--accent-ink); font-weight: 600; }
   .seg button:disabled { opacity: .4; cursor: not-allowed; }
-  button:focus-visible, tr[tabindex]:focus-visible, .thumb:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  button:focus-visible, a:focus-visible, tr[tabindex]:focus-visible, .thumb:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 
-  .vgroups { display: flex; flex-wrap: wrap; gap: 8px 14px; }
+  .menu { display: flex; flex-direction: column; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
+  .cat + .cat { border-top: 1px solid var(--line); }
+  .cat > button { display: flex; align-items: center; gap: 8px; width: 100%; appearance: none; border: 0; background: var(--soft);
+                  color: var(--ink); font: inherit; font-size: 13.5px; font-weight: 600; text-align: left; padding: 8px 10px; cursor: pointer; }
+  .cat > button::after { content: ""; margin-left: auto; flex: none; width: 6px; height: 6px; border: solid var(--muted);
+                         border-width: 0 2px 2px 0; transform: rotate(-45deg); transition: transform .12s; }
+  .cat > button[aria-expanded="true"]::after { transform: rotate(45deg); }
+  .cat.has-current > button { color: var(--accent); }
+  .cat ul { list-style: none; margin: 0; padding: 4px; }
+  .cat li button { display: block; width: 100%; appearance: none; border: 0; background: transparent; color: var(--ink); font: inherit;
+                   font-size: 14px; text-align: left; padding: 4px 10px; border-radius: 6px; cursor: pointer; }
+  .cat li button:hover:not([aria-current="true"]) { background: var(--soft); }
+  .cat li button[aria-current="true"] { background: var(--accent); color: var(--accent-ink); font-weight: 600; }
   #sel-var { display: none; font: inherit; font-size: 15px; padding: 8px 10px; border-radius: 8px; border: 1px solid var(--line);
              background: var(--soft); color: var(--ink); max-width: 100%; }
-  .vgroup > small { display: block; font-size: 11px; color: var(--muted); margin: 0 0 2px 3px; }
   .vnote { color: var(--ink); font-size: 13px; margin: 14px 0 0; padding: 10px 12px; background: var(--soft); border-radius: 8px; }
   .vnote strong { display: block; font-size: 12px; letter-spacing: .04em; text-transform: uppercase; color: var(--muted); margin-bottom: 2px; }
 
   main { display: grid; grid-template-columns: minmax(0, 1fr) 330px; gap: 20px; align-items: start; }
   .card { background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); padding: 14px; }
   .mapcard { display: flex; justify-content: center; background: #fff; border-radius: var(--radius); border: 1px solid var(--line); overflow: hidden; }
-  .mapcard img { display: block; width: auto; height: auto; max-width: 100%; max-height: calc(100vh - 150px); transition: opacity .12s; }
+  .mapcard img { display: block; width: auto; height: auto; max-width: 100%; max-height: calc(100vh - 150px); aspect-ratio: auto 3600 / 2711; transition: opacity .12s; }
   .mapcard img.loading { opacity: .35; }
   .empty { padding: 60px 20px; text-align: center; color: var(--muted); }
 
@@ -88,13 +105,19 @@
   footer a { color: inherit; }
   [hidden] { display: none !important; }
 
-  @media (max-width: 900px) {
-    #seg-var { display: none; }               /* 63 variables: a grouped drop-down instead of seven rows of buttons */
-    #sel-var { display: block; }
+  @media (max-width: 1240px) {                /* no room for three columns: the summary goes under the map */
     main { grid-template-columns: minmax(0, 1fr); }
+    .mapcard img { max-height: calc(100vh - 90px); }
+  }
+  @media (max-width: 800px) {                 /* phones: the menu sits above the map, as one grouped drop-down */
+    .layout { grid-template-columns: minmax(0, 1fr); }
+    .side { position: static; max-height: none; overflow: visible; }
+    #menu { display: none; }
+    #sel-var { display: block; width: 100%; }
     #compare { grid-template-columns: repeat(2, minmax(0, 1fr)); }
     .status { text-align: left; }
     .mapcard img { max-height: none; }
+    .download { margin-left: 0; }
   }
 </style>
 </head>
@@ -108,13 +131,19 @@
     <div class="status" id="status" aria-live="polite">Loading…</div>
   </header>
 
-  <section class="controls" aria-label="Controls">
+  <div class="layout">
+  <nav class="side" aria-label="Product and variable">
     <div class="group"><span>Product</span><div class="seg" id="seg-product" role="group" aria-label="Product"></div></div>
-    <div class="group"><span id="var-title">Variable</span><div class="vgroups" id="seg-var" role="group" aria-label="Variable"></div>
+    <div class="group"><span id="var-title">Variable</span><div class="menu" id="menu"></div>
       <select id="sel-var" aria-label="Variable"></select></div>
+  </nav>
+
+  <div class="content">
+  <div class="toolbar">
     <div class="group" id="grp-int"><span>Current field · or change over the last</span><div class="seg" id="seg-int" role="group" aria-label="Time step"></div></div>
     <div class="group"><span>View</span><div class="seg" id="seg-view" role="group" aria-label="View"></div></div>
-  </section>
+    <a class="download" id="download" download>Download PNG (300 DPI)</a>
+  </div>
 
   <main id="single">
     <div class="mapcard" id="mapcard"><img id="map" alt=""><div class="empty" id="empty" hidden></div></div>
@@ -134,6 +163,8 @@
   </main>
 
   <section id="compare" hidden aria-label="All time steps for the selected variable"></section>
+  </div>
+  </div>
 
   <footer>
     Data: NOAA/NWS RTMA &amp; URMA from the <a href="https://registry.opendata.aws/noaa-rtma/">NOAA Open Data (AWS S3)</a> buckets.
@@ -177,15 +208,33 @@ function seg(el, items, current, onPick) {
   }));
 }
 
-function segGroups(el, vars, current, onPick) {
+// one drop-down per category; the one holding the selected variable opens itself, and only one is open at a time
+let openCat = null, menuFor = "";
+function menu(el, vars, current, onPick) {
+  const key = `${family(state.product)}/${current}`;
   const names = [...new Set(vars.map(v => v.group || "Variables"))];
-  el.replaceChildren(...names.map(g => {
-    const wrap = document.createElement("div"), label = document.createElement("small"), inner = document.createElement("div");
-    wrap.className = "vgroup"; inner.className = "seg"; label.textContent = g;
-    seg(inner, vars.filter(v => (v.group || "Variables") === g).map(v => ({ value: v.key, label: v.label })), current, onPick);
-    wrap.append(label, inner);
-    return wrap;
+  if (key !== menuFor) { menuFor = key; openCat = vars.find(v => v.key === current)?.group || "Variables"; }
+  const hadFocus = el.contains(document.activeElement) && document.activeElement.dataset.id;
+  el.replaceChildren(...names.map((g, n) => {
+    const items = vars.filter(v => (v.group || "Variables") === g), open = g === openCat;
+    const cat = document.createElement("div"), head = document.createElement("button"), list = document.createElement("ul");
+    cat.className = "cat" + (items.some(v => v.key === current) ? " has-current" : "");
+    head.type = "button"; head.textContent = g; head.dataset.id = "cat:" + g;
+    head.setAttribute("aria-expanded", String(open)); head.setAttribute("aria-controls", "cat-" + n);
+    head.addEventListener("click", () => { openCat = open ? null : g; menu(el, vars, current, onPick); });
+    list.id = "cat-" + n; list.hidden = !open;
+    list.append(...items.map(v => {
+      const li = document.createElement("li"), b = document.createElement("button");
+      b.type = "button"; b.textContent = v.label; b.dataset.id = "var:" + v.key;
+      if (v.key === current) b.setAttribute("aria-current", "true");
+      b.addEventListener("click", () => onPick(v.key));
+      li.append(b);
+      return li;
+    }));
+    cat.append(head, list);
+    return cat;
   }));
+  if (hadFocus) [...el.querySelectorAll("button")].find(b => b.dataset.id === hadFocus)?.focus({ preventScroll: true });
 }
 
 function varSelect(el, vars, current, onPick) {
@@ -242,7 +291,7 @@ function render() {
   // controls
   seg($("#seg-product"), Object.entries(data.products).map(([k, p]) => ({ value: k, label: p.label, disabled: p.status !== "ok" })),
       state.product, v => set({ product: v }));
-  segGroups($("#seg-var"), vars(), state.variable, v => set({ variable: v }));
+  menu($("#menu"), vars(), state.variable, v => set({ variable: v }));
   varSelect($("#sel-var"), vars(), state.variable, v => set({ variable: v }));
   $("#var-title").textContent = isQpe() ? "Accumulation" : "Variable";
   $("#grp-int").hidden = isQpe();                           // totals have no change maps
@@ -253,6 +302,7 @@ function render() {
   $("#single").hidden = state.view !== "map";
   $("#compare").hidden = state.view !== "compare";
   state.view === "map" ? renderSingle(unit, change) : renderCompare();
+  downloadLink();
   preload();
 }
 
@@ -341,7 +391,7 @@ function renderCompare() {
     d.className = "thumb" + (p ? "" : " na"); d.tabIndex = 0;
     if (st.current) d.setAttribute("aria-current", "true");
     if (p) {
-      d.innerHTML = `<div class="cap">${st.caption}</div><img loading="lazy" alt="${varMeta(state.variable).long_name}, ${st.label}" src="${src(p)}">`;
+      d.innerHTML = `<div class="cap">${st.caption}</div><img loading="lazy" alt="${varMeta(state.variable).long_name}, ${st.label}" src="${p.thumb ? p.thumb + "?v=" + data.version : src(p)}">`;
       const pick = () => set({ ...st.patch, view: "map" });
       d.addEventListener("click", pick);
       d.addEventListener("keydown", e => { if (e.key === "Enter") pick(); });
@@ -350,14 +400,22 @@ function renderCompare() {
   }));
 }
 
+// the download button saves the map on screen, named after what it shows and its valid time
+function downloadLink() {
+  const a = $("#download"), p = panel();
+  a.hidden = state.view !== "map" || !p;
+  if (a.hidden) return;
+  const t = prod().cycle.slice(0, 13).replace(/[-:]/g, "").replace("T", "_") + "Z";
+  a.href = src(p);
+  a.download = `${state.product}_${state.variable}${state.interval ? "_" + state.interval + "h-change" : ""}_${t}.png`;
+}
+
 let preloaded = new Set();
 function preload() {
-  // warm the cache for every step of the chosen variable and the current maps of its neighbours in the picker, when idle
-  const queue = [];
-  for (const h of data.intervals) { const p = panel(state.product, state.variable, h); if (p) queue.push(src(p)); }
-  const grp = varMeta(state.variable).group;
-  const rest = () => { for (const m of vars()) if (m.group === grp) { const p = panel(state.product, m.key, 0); if (p) queue.push(src(p)); } };
-  (window.requestIdleCallback || setTimeout)(() => { rest(); queue.forEach(u => { if (!preloaded.has(u)) { preloaded.add(u); new Image().src = u; } }); });
+  // warm the cache for the steps either side of this one (the maps are large, so no more than that)
+  const all = steps().filter(st => st.panel), i = all.findIndex(st => st.current);
+  const queue = [all[i - 1], all[i + 1]].filter(Boolean).map(st => src(st.panel));
+  (window.requestIdleCallback || setTimeout)(() => queue.forEach(u => { if (!preloaded.has(u)) { preloaded.add(u); new Image().src = u; } }));
 }
 
 document.addEventListener("keydown", e => {

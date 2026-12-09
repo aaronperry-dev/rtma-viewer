@@ -43,7 +43,9 @@ PROJ = ccrs.LambertConformal(central_longitude=-70.6, central_latitude=44.2, sta
 BRANDING = ("aaronperry-dev.github.io", " (Aaron Perry)")
 SHOW_STATION_IDS = False         # True adds a small ICAO id under each value
 
-# page layout, inches (12 x 9.04 at 100 dpi = 1200 x 903 px)
+# page layout, inches (12 x 9.04; at EXPORT_DPI that is 3600 x 2711 px).  Fonts and lines are in points, so they scale with dpi.
+EXPORT_DPI = 300
+THUMB_W = 900                  # width of the small copy used by the page's "compare all" view
 FIG_W = 12.0
 MARGIN, HEADER_H, FOOTER_H = 0.25, 0.80, 0.82
 HEADER_SIZE = 12.5               # both header lines
@@ -160,7 +162,7 @@ def _bold_regular(fig, x, y, bold, regular, size, right=False):
 
 
 def render_panel(ctx: MapContext, field: np.ndarray, style: Style, *, texts: "Header", signed: bool,
-                 out: Path, dpi: int = 100, colors: int = 256, var: Variable | None = None,
+                 out: Path, dpi: int = EXPORT_DPI, colors: int = 256, var: Variable | None = None,
                  skip_labels: np.ndarray | None = None, overlay=None) -> int:
     """``overlay``: optional callable ``overlay(ax, extent)`` that draws extra features (fronts, H / L) above the isobars."""
     cmap, norm = style.cmap_norm()
@@ -260,13 +262,21 @@ def render_panel(ctx: MapContext, field: np.ndarray, style: Style, *, texts: "He
     plt.close(fig)
     exact = np.vstack([np.round(style.colors * 255).astype(np.uint8),
                        np.array([[255, 255, 255], [0, 0, 0]], np.uint8)])
-    return save_png(rgb, out, colors, exact)
+    size = save_png(rgb, out, colors, exact, dpi)
+    small = Image.fromarray(rgb).reduce(max(1, round(rgb.shape[1] / THUMB_W)))
+    save_png(np.asarray(small), thumb_path(out), colors, exact, dpi)
+    return size
 
 
-def save_png(rgb: np.ndarray, out: Path, colors: int = 256, exact: np.ndarray | None = None) -> int:
+def thumb_path(out: Path) -> Path:
+    return Path(out).parent / "thumb" / Path(out).name
+
+
+def save_png(rgb: np.ndarray, out: Path, colors: int = 256, exact: np.ndarray | None = None, dpi: int = EXPORT_DPI) -> int:
     """Indexed PNG with a *fixed* palette: the exact colour-bin colours (so legend swatches and flat bins are
     reproduced exactly, however little area they cover) plus a median-cut palette for everything else
-    (anti-aliased text/lines).  No dithering.  Then lossless recompression if ``oxipng`` is available."""
+    (anti-aliased text/lines).  No dithering.  ``dpi`` is recorded in the file, so print and layout software sizes it correctly.
+    (No extra recompression pass: at 300 dpi it cost about 13 s a map to save 10-15 % of the size.)"""
     flat = rgb.reshape(-1, 3)
     exact = np.zeros((0, 3), np.uint8) if exact is None else np.unique(exact, axis=0)
     pack = lambda a: (a[:, 0].astype(np.uint32) << 16) | (a[:, 1].astype(np.uint32) << 8) | a[:, 2].astype(np.uint32)
@@ -284,12 +294,7 @@ def save_png(rgb: np.ndarray, out: Path, colors: int = 256, exact: np.ndarray | 
     palette_img.putpalette(flat_pal + [0] * (768 - len(flat_pal)))
     img = Image.fromarray(rgb).quantize(palette=palette_img, dither=Image.Dither.NONE)
     out.parent.mkdir(parents=True, exist_ok=True)
-    img.save(out, format="PNG", optimize=True, compress_level=9)
-    try:
-        import oxipng
-        oxipng.optimize(str(out), level=4)
-    except Exception:
-        pass
+    img.save(out, format="PNG", compress_level=9, dpi=(dpi, dpi))
     return out.stat().st_size
 
 
