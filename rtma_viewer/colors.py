@@ -446,6 +446,7 @@ _ABS = {
     "pcpcold24": frozen_style,
     "pcp1": precip_style, "pcp3": precip_style, "pcp6": precip_style, "pcp12": precip_style, "pcp24": precip_style,
     "pcp48": precip_style,
+    **{f"qpe{h}": precip_style for h in (1, 2, 6, 12, 24, 36, 48, 72)},
     "fpcp1": frozen_style, "fpcp3": frozen_style, "fpcp6": frozen_style, "fpcp12": frozen_style, "fpcp24": frozen_style, "fpcp48": frozen_style,
     "pgrad": lambda: sequential_style(PGRAD_MB, 0, 5, 0.25, 1, "max"),
     "fltcat": flight_category_style,

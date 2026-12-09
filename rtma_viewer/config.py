@@ -132,6 +132,7 @@ class Variable:
     period_hours: int = 0              # length of the accumulation period (precipitation totals), for the "N of M h available" note
     show_period: bool = True           # header says "(past N h)" for series products (off when the title already names the period)
     overlay: str = ""                  # "wpc": draw WPC's fronts, troughs and H / L symbols over the map (see fronts.py)
+    nodata_color: str = ""                 # map background where there is no data ("": white)
 
 
 _PCP_NOTE = ("Liquid-equivalent precipitation analysed on the 2.5 km grid. RTMA uses the radar-only MRMS estimate (about 15 min after "

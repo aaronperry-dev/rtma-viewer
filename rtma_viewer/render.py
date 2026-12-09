@@ -108,7 +108,7 @@ class MapContext:
         return cls(grid, x, y, land, labels, layers)
 
 
-def region_stats(ctx: MapContext, field: np.ndarray, circular: bool = False, categories: tuple = ()) -> dict:
+def region_stats(ctx: MapContext, field: np.ndarray, circular: bool = False, categories: tuple = (), decimals: int = 1) -> dict:
     v = field[ctx.land & np.isfinite(field)]
     if v.size == 0:
         return {"min": None, "mean": None, "max": None}
@@ -119,11 +119,12 @@ def region_stats(ctx: MapContext, field: np.ndarray, circular: bool = False, cat
         r = np.radians(v.astype(np.float64))
         mean = float(np.degrees(np.arctan2(np.sin(r).mean(), np.cos(r).mean())) % 360.0)
         return {"min": None, "mean": round(mean, 1), "max": None}
-    return {"min": round(float(v.min()), 1), "mean": round(float(v.mean()), 1), "max": round(float(v.max()), 1)}
+    return {k: round(float(x), decimals) for k, x in (("min", v.min()), ("mean", v.mean()), ("max", v.max()))}
 
 
-def station_values(ctx: MapContext, field: np.ndarray, skip: np.ndarray | None = None) -> dict[str, float | None]:
-    return {s.icao: (round(float(field[k]), 1) if np.isfinite(field[k]) and not (skip is not None and skip[k]) else None)
+def station_values(ctx: MapContext, field: np.ndarray, skip: np.ndarray | None = None,
+                   decimals: int = 1) -> dict[str, float | None]:
+    return {s.icao: (round(float(field[k]), decimals) if np.isfinite(field[k]) and not (skip is not None and skip[k]) else None)
             for s, k, _, _ in ctx.labels}
 
 
@@ -168,6 +169,8 @@ def render_panel(ctx: MapContext, field: np.ndarray, style: Style, *, texts: "He
     ax.set_extent(list(EXTENT), crs=PROJ)
     ax.spines["geo"].set_linewidth(1.0)
     ax.spines["geo"].set_edgecolor("black")
+    if var is not None and var.nodata_color:             # cells without data show this, not the white of "zero"
+        ax.set_facecolor(var.nodata_color)
 
     mesh = ax.pcolormesh(ctx.x, ctx.y, np.ma.masked_invalid(field), cmap=cmap, norm=norm, shading="nearest", zorder=1)
 

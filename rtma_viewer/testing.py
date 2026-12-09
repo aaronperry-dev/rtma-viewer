@@ -7,6 +7,7 @@ The meteorology is synthetic (a moving cold front + noise): it exists to exercis
 """
 from __future__ import annotations
 
+import gzip
 import io
 import re
 import threading
@@ -145,8 +146,45 @@ class DemoGrid:
             ec.codes_release(g)
 
 
+QPE_LAT = np.arange(49.475, 39.0, -0.05)          # north to south, like MRMS
+QPE_LON = np.arange(-81.475, -61.5, 0.05)
+
+
+def qpe_hour_mm(end: datetime) -> np.ndarray:
+    """Synthetic precipitation (mm) of the hour ending at ``end``: a band that sweeps east every 30 h."""
+    th = (end - EPOCH).total_seconds() / 3600
+    lon, lat = np.meshgrid(QPE_LON, QPE_LAT)
+    s = (lon - (-82 + (th % 30) * 0.8)) / 1.6
+    return np.round(2.5 * np.exp(-s ** 2) * (1 + 0.5 * np.sin(lat * 3.0)), 1)
+
+
+def latlon_message(values: np.ndarray, end: datetime) -> bytes:
+    """One regular lat-lon GRIB2 message on the demo QPE grid; NaN values are written as a bitmap."""
+    import eccodes as ec
+    g = ec.codes_grib_new_from_samples("regular_ll_sfc_grib2")
+    ny, nx = values.shape
+    keys = dict(Ni=nx, Nj=ny, latitudeOfFirstGridPointInDegrees=float(QPE_LAT[0]), latitudeOfLastGridPointInDegrees=float(QPE_LAT[-1]),
+                longitudeOfFirstGridPointInDegrees=float(QPE_LON[0]) % 360, longitudeOfLastGridPointInDegrees=float(QPE_LON[-1]) % 360,
+                iDirectionIncrementInDegrees=0.05, jDirectionIncrementInDegrees=0.05, jScansPositively=0,
+                dataDate=int(f"{end:%Y%m%d}"), dataTime=end.hour * 100, bitsPerValue=16)
+    for k, v in keys.items():
+        ec.codes_set(g, k, v)
+    flat = values.ravel().astype(np.float64)
+    if np.isnan(flat).any():
+        ec.codes_set(g, "bitmapPresent", 1)
+        ec.codes_set(g, "missingValue", 9999.0)
+        flat = np.where(np.isnan(flat), 9999.0, flat)
+    ec.codes_set_values(g, flat)
+    try:
+        return ec.codes_get_message(g)
+    finally:
+        ec.codes_release(g)
+
+
 class FakeS3:
-    """Implements the three boto3 calls the pipeline uses."""
+    """Implements the three boto3 calls the pipeline uses, and stands in for the Stage IV web server (``fetch_url``)."""
+    _MRMS_KEY = re.compile(r"^CONUS/MultiSensor_QPE_(?P<acc>\d{2})H_Pass2_00\.00/\d{8}/MRMS_.*_(?P<t>\d{8}-\d{2})0000\.grib2\.gz$")
+    _ST4_URL = re.compile(r"/st4_conus\.(?P<t>\d{10})\.(?P<acc>\d{2})h\.grb2$")
     _KEY = re.compile(r"^(?P<p>[a-z0-9]+)\.(?P<d>\d{8})/(?P=p)\.t(?P<h>\d{2})z\.2dvaranl_ndfd\.grb2_wexp(?P<idx>\.idx)?$")
     _PCP_KEY = re.compile(r"^(?P<p>[a-z0-9]+)\.(?P<d>\d{8})/(?P=p)\.(?P<dh>\d{10})\.(?:pcp\.184\.grb2|pcp_01h\.wexp\.grb2)$")
     PCP_CROP = (10, 15)      # (rows, columns) cut off the demo grid's south-west corner, like NOAA's cropped precipitation grid
@@ -160,6 +198,31 @@ class FakeS3:
         self._lock = threading.Lock()
         self.range_requests: list[tuple[str, str | None]] = []
         self.pcp_requests: list[str] = []
+
+    def _qpe_total(self, acc: int, end: datetime) -> np.ndarray:
+        return sum(qpe_hour_mm(end - timedelta(hours=i)) for i in range(acc))
+
+    def _mrms(self, key: str):
+        """(accumulation hours, end time) if this MRMS file has been "published", else None."""
+        m = self._MRMS_KEY.match(key)
+        if not m:
+            return None
+        end = datetime.strptime(m["t"], "%Y%m%d-%H").replace(tzinfo=timezone.utc)
+        hrs_before = int((self.now - end).total_seconds() // 3600)
+        if hrs_before < 1 or (f"mrms{int(m['acc'])}", hrs_before) in self.missing:
+            return None
+        return int(m["acc"]), end
+
+    def fetch_url(self, url: str) -> bytes | None:
+        """Stage IV: 1 h files every hour and 6 h files at 00 / 06 / 12 / 18Z, two hours behind."""
+        m = self._ST4_URL.search(url)
+        if not m:
+            return None
+        acc, end = int(m["acc"]), datetime.strptime(m["t"], "%Y%m%d%H").replace(tzinfo=timezone.utc)
+        hrs_before = int((self.now - end).total_seconds() // 3600)
+        if hrs_before < 2 or (acc == 6 and end.hour % 6) or (f"st4_{acc}", hrs_before) in self.missing:
+            return None
+        return latlon_message(self._qpe_total(acc, end), end)
 
     def _cycle_ok(self, prefix: str, cycle: datetime) -> bool:
         lag = self.lag if prefix.startswith("urma") else 0
@@ -183,6 +246,8 @@ class FakeS3:
             return self._files[key]
 
     def list_objects_v2(self, Bucket, Prefix, MaxKeys=1000, **_):
+        if Bucket == "noaa-mrms-pds":
+            return {"Contents": [{"Key": Prefix}]} if self._mrms(Prefix) else {}
         m = re.match(r"^([a-z0-9]+)\.(\d{8})/\1\.t(\d{2})z\.2dvaranl_ndfd$", Prefix)
         if not m:
             return {}
@@ -192,6 +257,11 @@ class FakeS3:
         return {"Contents": [{"Key": Prefix + ".grb2_wexp"}, {"Key": Prefix + ".grb2_wexp.idx"}]}
 
     def get_object(self, Bucket, Key, Range=None, **_):
+        if Bucket == "noaa-mrms-pds":
+            got = self._mrms(Key)
+            if got is None:
+                raise KeyError(Key)
+            return {"Body": io.BytesIO(gzip.compress(latlon_message(self._qpe_total(*got), got[1]), 1))}
         pm = self._PCP_KEY.match(Key)
         if pm:                                             # hourly precipitation file: a single whole-file message, own crop
             cyc = datetime.strptime(pm["dh"], "%Y%m%d%H").replace(tzinfo=timezone.utc)

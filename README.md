@@ -37,6 +37,25 @@ site/index.html  dashboard (product / variable / time-step controls, compare gri
 .github/workflows/update.yml   hourly build + deploy
 ```
 
+## MRMS Pass 2 and Stage IV precipitation totals
+
+Two further products on the page, each with **1 / 2 / 6 / 12 / 24 / 36 / 48 / 72-hour** observed precipitation totals (inches of
+water, same legend as the other precipitation maps). All periods of a product end at the newest hour it has published.
+
+| | MRMS Multi-Sensor QPE, Pass 2 | NCEP Stage IV |
+|---|---|---|
+| Grid | 0.01 degree (about 1 km) | HRAP (about 4.8 km) |
+| Source | `s3://noaa-mrms-pds/CONUS/MultiSensor_QPE_*H_Pass2_00.00/` | `https://nomads.ncep.noaa.gov/pub/data/nccf/com/pcpanl/prod/` |
+| Files used | published 1, 6, 12, 24, 48, 72 h totals; 2 h = two 1 h files; 36 h = 24 h + the 12 h before | `st4_conus.*.06h.grb2` wherever one fits, `*.01h.grb2` at the ends |
+| Typical lag | about 1 h | about 1-2 h; recent hours are revised |
+| Missing data | that period is left blank | the other hours are summed and the map says "N of M h available" |
+
+Code: `rtma_viewer/qpe.py`. Both are drawn on their own grids (no resampling). Stage IV files are cached under
+`.cache/fields/st4/` and downloaded again for 48 hours to pick up revisions; MRMS files (about 20 MB a run) are not cached.
+On these maps gray means no data (white means no precipitation).
+A Stage IV file that analyses less than 95 % of New England's land is ignored. If either feed is down, the rest of the site
+still builds. Build a subset with `--products rtma,urma` (the default is `rtma,urma,mrms,st4`).
+
 ## Publish it (one-time)
 
 1. Push this folder to a new GitHub repository (public repos get free Actions + Pages).

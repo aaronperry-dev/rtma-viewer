@@ -16,7 +16,7 @@ from pathlib import Path
 
 import numpy as np
 
-from . import boundaries, fronts, render, symbols
+from . import boundaries, fronts, qpe, render, symbols
 from .config import FT_PER_M, INTERVALS, PANEL_VARIABLES, PRODUCTS, SOURCE_VARIABLES, VARIABLES, hours_needed, panel_hours
 from .fields import FieldStore
 from . import kinematics as kin
@@ -143,12 +143,13 @@ def build_product(product, client, now, out: Path, cache: Path, layers, dpi: int
                 ov = got[0]
             texts = render.panel_text(product, var, h, cycle, ref_t if h else None, hours=have)
             rel = f"img/{product.key}_{var.key}_{h}h.png"
-            stats = render.region_stats(ctx, data, circular=var.circular, categories=var.categories)
+            stats = render.region_stats(ctx, data, circular=var.circular, categories=var.categories,
+                                        decimals=max(1, var.stat_decimals))
             size = render.render_panel(ctx, data, style, texts=texts, signed=signed, out=out / rel,
                                        dpi=dpi, colors=colors, var=var, skip_labels=skip, overlay=ov)
             total_png += size
             rec["panels"][var.key][str(h)] = {"file": rel, "ref": iso(ref_t) if h else None, **stats,
-                                              "stations": render.station_values(ctx, data, skip)}
+                                              "stations": render.station_values(ctx, data, skip, max(1, var.stat_decimals))}
             if have is not None:                          # incomplete totals say so, on the map and on the page
                 rec["panels"][var.key][str(h)].update(hours=have, period=var.period_hours)
                 if have < var.period_hours:
@@ -164,11 +165,63 @@ def build_product(product, client, now, out: Path, cache: Path, layers, dpi: int
     return rec
 
 
+def build_qpe(product: qpe.QpeProduct, client, fetch, now, out: Path, cache: Path, layers, dpi: int, colors: int) -> dict:
+    """Maps of every accumulation period of one observed-precipitation product (MRMS Pass 2 or Stage IV)."""
+    t0 = time.time()
+    variables = qpe.variables(product)
+    rec = {"label": product.label, "long_name": product.long_name, "blurb": product.blurb, "kind": "qpe",
+           "variables": [variable_entry(v) for v in variables.values()], "status": "unavailable", "cycle": None, "panels": {}}
+    if product.key == "mrms":
+        got = qpe.load_mrms(client, now, product.lookback_hours)
+    else:
+        got = qpe.load_stage4(cache / product.key, layers.ne_land, now, fetch, product.lookback_hours)
+    if got is None:
+        log.error("%s: nothing published in the last %d h", product.key, product.lookback_hours)
+        return rec
+    log.info("%s: totals end %s", product.key, got.end)
+    ctx = render.MapContext.build(got.grid, layers)
+    total_png = 0
+    for var in variables.values():
+        total = got.totals.get(var.period_hours)
+        if total is None:
+            rec["panels"][var.key] = {"0": None}
+            log.warning("%s %s unavailable", product.key, var.key)
+            continue
+        data, have = total
+        start = got.end - timedelta(hours=var.period_hours)
+        texts = render.panel_text(product, var, 0, got.end, None, hours=have)
+        gaps = "gray: no data" if np.isfinite(data).mean() < 0.999 else ""
+        texts = texts._replace(note="  ".join(n for n in (f"(from {render._z(start)})", texts.note, gaps) if n))
+        rel = f"img/{product.key}_{var.key}_0h.png"
+        stats = render.region_stats(ctx, data, decimals=var.stat_decimals)
+        style, signed = render.style_and_flags(var, 0)
+        total_png += render.render_panel(ctx, data, style, texts=texts, signed=signed, out=out / rel, dpi=dpi,
+                                         colors=colors, var=var)
+        rec["panels"][var.key] = {"0": {"file": rel, "ref": iso(start), "hours": have, "period": var.period_hours, **stats,
+                                        "stations": render.station_values(ctx, data, decimals=var.stat_decimals)}}
+        if have < var.period_hours:
+            log.warning("%s %s: only %d of %d hours available", product.key, var.key, have, var.period_hours)
+    if any(p["0"] for p in rec["panels"].values()):
+        rec.update(status="ok", cycle=iso(got.end), lag_minutes=int((now - got.end).total_seconds() // 60))
+    rec["bytes"] = {"png": total_png, "downloaded": got.bytes_downloaded}
+    log.info("%s: %.2f MB of PNG; downloaded %.2f MB; %.0fs", product.key, total_png / 1e6, got.bytes_downloaded / 1e6,
+             time.time() - t0)
+    return rec
+
+
+def variable_entry(v) -> dict:
+    """What the page needs to know about one variable."""
+    return {"key": v.key, "label": v.label, "long_name": v.long_name, "unit": v.unit,
+            "group": v.group, "note": v.note, "circular": v.circular, "diverging": v.diverging,
+            "categories": list(v.categories), "digits": v.stat_decimals,
+            "lines": [{"value": lv, "color": col} for lv, col in v.lines]}
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--out", default="public")
     ap.add_argument("--cache", default=".cache/fields", help="small float16 field cache (never committed)")
-    ap.add_argument("--products", default="rtma,urma")
+    ap.add_argument("--products", default="rtma,urma,mrms,st4")
     ap.add_argument("--demo", action="store_true", help="offline synthetic data via a fake S3")
     ap.add_argument("--now", help="override 'now' (ISO UTC), mostly for demos/tests")
     ap.add_argument("--dpi", type=int, default=100)
@@ -184,10 +237,10 @@ def main(argv=None) -> int:
     if args.demo:
         from .testing import FakeS3
         client = FakeS3(now)
-        cache = Path(args.cache) / "demo"
+        fetch, cache = client.fetch_url, Path(args.cache) / "demo"
     else:
         from .s3 import make_client
-        client, cache = make_client(), Path(args.cache)
+        client, fetch, cache = make_client(), qpe.fetch_url, Path(args.cache)
 
     out = Path(args.out)
     if out.exists():
@@ -197,16 +250,22 @@ def main(argv=None) -> int:
     layers = boundaries.load(render.PROJ)
     manifest = {"generated": iso(now), "version": int(now.timestamp()), "demo": args.demo,
                 "intervals": list(INTERVALS),
-                "variables": [{"key": v.key, "label": v.label, "long_name": v.long_name, "unit": v.unit,
-                               "group": v.group, "note": v.note, "circular": v.circular, "diverging": v.diverging,
-                               "categories": list(v.categories), "digits": v.stat_decimals,
-                               "lines": [{"value": lv, "color": col} for lv, col in v.lines]}
-                              for v in PANEL_VARIABLES.values()],
+                "variables": [variable_entry(v) for v in PANEL_VARIABLES.values()],
                 "products": {}}
     if not args.demo:
         fronts.Archive(cache / "wpc").update()            # once per run: both products read the same saved bulletins
     for key in args.products.split(","):
-        manifest["products"][key] = build_product(PRODUCTS[key], client, now, out, cache, layers, args.dpi, args.colors)
+        if key not in qpe.QPE_PRODUCTS:
+            manifest["products"][key] = build_product(PRODUCTS[key], client, now, out, cache, layers, args.dpi, args.colors)
+            continue
+        product = qpe.QPE_PRODUCTS[key]
+        try:                                              # a precipitation feed being down must not stop the rest of the site
+            manifest["products"][key] = build_qpe(product, client, fetch, now, out, cache, layers, args.dpi, args.colors)
+        except Exception:
+            log.exception("%s failed", key)
+            manifest["products"][key] = {"label": product.label, "long_name": product.long_name, "blurb": product.blurb,
+                                         "kind": "qpe", "variables": [variable_entry(v) for v in qpe.variables(product).values()],
+                                         "status": "unavailable", "cycle": None, "panels": {}}
 
     (out / "data.json").write_text(json.dumps(manifest, separators=(",", ":")))
     shutil.copy(SITE_DIR / "index.html", out / "index.html")
